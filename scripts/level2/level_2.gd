@@ -19,6 +19,10 @@ extends Node2D
 ## - 7 laporan gangguan muncul per jam dengan batas waktu.
 ## - 05.00: lampu menyala, pintu kaca terbuka kalau kunci cadangan &
 ##   pintu kaca (berdua) sudah beres.
+## - Senter memancing Satpam (rev5): Satpam yang mengejar satu pemain pindah
+##   mengejar pemain lain yang menyalakan senter, dari jarak berapa pun, hanya
+##   selama senter itu menyala. Senter mati = Satpam bingung 4 detik (logika
+##   di satpam.gd; pesan HP di satpam_mulai_mengejar dan teman-temannya).
 ## Semua state Level 2 dimiliki host lalu disebar ke client tiap 0,2 detik.
 ## Belum ada (tahap berikutnya): Satpam baru + Mantan Bos, hukuman
 ## laporan terlambat (selain genset), minigame keypad & tahan E.
@@ -127,6 +131,10 @@ var _sync_retry: float = 0.0  # client: timer ulang request_sync
 var _overlay_tunggu: LayarTunggu = null  # client: layar tunggu sampai sync pertama
 var _progress_broadcast_timer: float = 0.0
 var _flicker_time: float = 0.0
+## Senter memancing: petunjuk "temanmu dikejar" paling sering sekali tiap
+## JEDA_PETUNJUK_PANCING_MS (supaya HP tidak penuh pesan yang sama).
+const JEDA_PETUNJUK_PANCING_MS: int = 25000
+var _petunjuk_pancing_ms: int = -100000
 
 var _players: Dictionary = {}  # peer_id -> Player
 var _holding: Dictionary = {}  # peer_id -> bool
@@ -228,8 +236,8 @@ var _pertanda: PointLight2D = null  # cahaya merah pertanda Satpam (hanya pemain
 
 
 func _ready() -> void:
-	# Backsound Level 2 (Insistent): crossfade dari lagu menu, lebih pelan
-	# dari Level 1 supaya bunyi penting di lobi gelap tetap terdengar.
+	# Backsound Level 2 (Insistent): crossfade dari lagu menu. Di panel
+	# Output muncul "[Musik] putar Insistent.ogg" kalau lagunya jalan.
 	MusicManager.play_level2()
 	add_to_group("LevelManager")
 	randomize()
@@ -267,6 +275,23 @@ func _ready() -> void:
 
 func is_level_running() -> bool:
 	return _level_active and not _level_ended and not _paused_for_disconnect
+
+
+## Menu pause (scripts/menu_jeda.gd) boleh dibuka? Tidak saat level belum
+## mulai, sudah selesai, atau dijeda karena koneksi putus; tidak juga saat
+## tugas atau peta terbuka (Esc di sana untuk membatalkan atau menutup).
+func bisa_dijeda() -> bool:
+	if not is_level_running():
+		return false
+	if NetworkManager.mode == NetworkManager.Mode.CLIENT and not _sync_received:
+		return false
+	if minigame_layer != null and minigame_layer.is_open():
+		return false
+	if denah != null and denah.is_terbuka():
+		return false
+	if layar_komputer != null and layar_komputer.is_terbuka():
+		return false
+	return true
 
 
 func _collect_level_nodes() -> void:
@@ -466,8 +491,9 @@ func _on_peer_left(_peer_id: int) -> void:
 func _on_host_disconnected() -> void:
 	_tutup_overlay_tunggu()
 	_disconnect_timer = 4.0
-	if _level_ended:
-		# Host menekan MENU UTAMA di panel hasil: teman ikut kembali.
+	if _level_ended or AlurLevel.host_keluar_sengaja:
+		# Host menekan MENU UTAMA di panel hasil atau di menu pause: teman
+		# ikut kembali.
 		_pesan_menu = "Host keluar dari game."
 		if hud != null:
 			hud.show_putus("host_keluar", _disconnect_timer)
@@ -1693,6 +1719,8 @@ func _mulai_cas(peer_id: int, nama: String) -> void:
 	if not _musuh_aktif and not _subuh and not _debug(debug_tanpa_satpam):
 		_set_musuh_aktif(true)
 		_kabar("info", "Terdengar langkah kaki & bunyi HT", "satpam mulai berpatroli")
+		if NetworkManager.is_networked():
+			_kabar("info", "Tips senter (R)", "bisa memancing Satpam yang mengejar temanmu")
 
 
 func _hentikan_cas(peer_id: int) -> void:
@@ -1769,6 +1797,7 @@ func _toggle_senter(peer_id: int) -> void:
 		return
 	if bool(_senter.get(peer_id, false)):
 		_senter[peer_id] = false
+		print("[Senter] P%d mati" % int(p.player_index))
 		return
 	if str(_cas_dipakai.get(peer_id, "")) != "":
 		_notice_to(peer_id, "Lagi ngecas, senter tidak bisa dinyalakan.")
@@ -1777,7 +1806,42 @@ func _toggle_senter(peer_id: int) -> void:
 		_notice_to(peer_id, "Baterai 0% — senter tidak bisa menyala. Cari titik cas!")
 		return
 	_senter[peer_id] = true
-	# Tahap berikutnya: senter yang menyala memanggil Mantan Bos.
+	print("[Senter] P%d nyala" % int(p.player_index))
+
+
+# ------------------------------------------------------ senter memancing ---
+## Dipanggil satpam.gd (host) saat mulai mengejar pemain peer_id: teman yang
+## tidak dikejar diberi petunjuk memakai senter.
+func satpam_mulai_mengejar(peer_id: int) -> void:
+	if not NetworkManager.is_server_authority() or _players.size() < 2:
+		return
+	var sekarang: int = Time.get_ticks_msec()
+	if sekarang - _petunjuk_pancing_ms < JEDA_PETUNJUK_PANCING_MS:
+		return
+	_petunjuk_pancing_ms = sekarang
+	var dikejar: Node = _players.get(peer_id)
+	var nomor: int = int(dikejar.player_index) if dikejar != null else 0
+	for pid: int in _players.keys():
+		var p: Node = _players[pid]
+		if pid == peer_id or p.is_downed:
+			continue
+		_notice_to(pid, "P%d dikejar Satpam! Nyalakan senter (R) untuk memancingnya ke kamu, dari mana saja." % nomor)
+
+
+## Dipanggil satpam.gd (host): Satpam pindah mengejar pemain yang menyalakan
+## senter. peer_lama = yang tadi dikejar (-1 kalau tidak ada).
+func satpam_dipancing(peer_lama: int, peer_baru: int) -> void:
+	var baru: Node = _players.get(peer_baru)
+	var nomor_baru: int = int(baru.player_index) if baru != null else 0
+	_notice_to(peer_baru, "Satpam terpancing senter dan mengejarmu! Matikan senter (R) supaya ia kehilangan jejak.")
+	if peer_lama != -1 and peer_lama != peer_baru:
+		_notice_to(peer_lama, "P%d memancing Satpam pakai senter. Kabur sekarang!" % nomor_baru)
+	SfxManager.play_for(peer_baru, &"ghost_tp")
+
+
+## Dipanggil satpam.gd (host): senter pemancing mati, Satpam bingung.
+func satpam_kehilangan_jejak(_peer_id: int, detik: float) -> void:
+	_kabar("info", "Satpam kehilangan jejak", "%d detik tidak bisa menangkap siapa pun" % int(round(detik)))
 
 
 func _sudut_hadap(arah: String) -> float:

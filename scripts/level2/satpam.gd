@@ -8,6 +8,14 @@ extends CharacterBody2D
 ## mendekati mereka: kalau sudah dekat, ia berhenti mengejar dan kembali
 ## patroli ke titik yang menjauh dari mereka (lihat level_2.gd is_pemain_aman).
 ##
+## SENTER MEMANCING (rev5): Satpam yang sedang mengejar atau mencari pemain A
+## pindah mengejar pemain B begitu B menyalakan senter, dari JARAK BERAPA PUN.
+## Selama senter B menyala, Satpam terkunci ke B (pemain A diabaikan). Begitu
+## senter B mati (dimatikan, baterai habis, sembunyi), Satpam BINGUNG 4 detik:
+## tidak mengejar, tidak mendeteksi, dan tidak menangkap siapa pun, lalu
+## kembali patroli. Kalau Satpam sedang tidak mengejar siapa pun, senter
+## tidak berpengaruh apa-apa padanya.
+##
 ## Enemy "Sosok Lembur" — stalker yang patrol, mengejar, lalu blink.
 ##
 ## Hanya host yang menjalankan AI. Client menerima posisi/state via RPC
@@ -17,7 +25,9 @@ extends CharacterBody2D
 ## teleport ke spawn acak yang jauh, lalu BLIND 2.5 dtk (tidak bisa
 ## mendeteksi) supaya pemain yang berhadapan masih sempat kabur.
 
-enum State { PATROL, CHASE, SEARCH, BLIND, VANISH, STUNNED }
+# BINGUNG ditaruh paling akhir supaya angka state lama (dikirim ke client)
+# tidak berubah.
+enum State { PATROL, CHASE, SEARCH, BLIND, VANISH, STUNNED, BINGUNG }
 
 const SIGHT_RANGE: float = 430.0
 const HEAR_RANGE: float = 330.0
@@ -34,6 +44,9 @@ const BLIND_TIME: float = 2.5
 const SYNC_INTERVAL: float = 0.05
 const JARAK_LANGSUNG: float = 80.0  # ±2,5 tile: kalau target sedekat ini & terlihat, kejar lurus (bukan lewat grid)
 const JARAK_SEGAN: float = 150.0  # ±4,7 tile: dari jarak ini Satpam berbalik menjauhi pemain yang berdua
+## Lama Satpam bingung setelah senter pemancing mati (detik).
+const JEDA_BINGUNG: float = 4.0
+const BINGUNG_SPEED: float = 45.0
 
 var state: int = State.PATROL
 var pathfinder: GridPathfinder = null
@@ -65,6 +78,9 @@ var _facing: String = "down"
 var _base_tint: Color = Color.WHITE  # sprite Manager tampil apa adanya
 var _segan_timer: float = 0.0
 var _jeda_langsung: float = 0.0  # >0 = sementara kejar lewat grid saja (habis nyangkut di sudut)
+var _dipancing: bool = false  # sedang mengejar pemain yang menyalakan senter
+var _id_dikejar: int = -1  # peer_id pemain yang terakhir dikejar (bukan pemancing)
+var _bingung_timer: float = 0.0
 
 @onready var sprite: AnimatedSprite2D = $AnimatedSprite2D
 @onready var state_label: Label = $StateLabel
@@ -119,6 +135,12 @@ func _physics_process(delta: float) -> void:
 			move_and_slide()
 			if _stun_timer <= 0.0:
 				_set_state(State.PATROL)
+		State.BINGUNG:
+			# Kehilangan jejak: jalan pelan ke tempat senter terakhir terlihat.
+			_bingung_timer -= delta
+			_follow_path(delta, BINGUNG_SPEED)
+			if _bingung_timer <= 0.0:
+				_set_state(State.PATROL)
 	_check_catch()
 	_check_stuck(delta)
 	_sync_tick(delta)
@@ -143,6 +165,10 @@ func _process(delta: float) -> void:
 			sprite.modulate = Color(1, 1, 1, 0.0)
 			state_label.text = ""
 			glow.energy = 0.0
+		State.BINGUNG:
+			sprite.modulate = Color(0.6, 0.6, 0.75) * _base_tint
+			state_label.text = "??"
+			glow.energy = 0.2
 		_:
 			sprite.modulate = _base_tint
 			state_label.text = "?"
@@ -188,6 +214,8 @@ func _is_ai_owner() -> bool:
 func _set_state(next: int) -> void:
 	if state == next:
 		return
+	if next != State.CHASE:
+		_dipancing = false
 	state = next
 	_path = PackedVector2Array()
 	_path_index = 0
@@ -264,8 +292,21 @@ func _aman(p: Node) -> bool:
 
 func _update_perception(step: float) -> void:
 	_segan_timer = maxf(0.0, _segan_timer - step)
-	if state == State.BLIND or state == State.VANISH or state == State.STUNNED:
+	if state == State.BLIND or state == State.VANISH or state == State.STUNNED or state == State.BINGUNG:
 		return
+	# Senter memancing: selama dipancing, Satpam hanya mengikuti pemancing.
+	if _dipancing:
+		_tick_dipancing()
+		return
+	# Mengejar (CHASE) atau mencari (SEARCH) seseorang: senter pemain lain,
+	# dari jarak berapa pun, memancing Satpam.
+	if state == State.CHASE and _target != null and is_instance_valid(_target):
+		_id_dikejar = int(_target.peer_id)
+	if state == State.CHASE or state == State.SEARCH:
+		var pemancing: Node2D = _cari_pemancing(_id_dikejar)
+		if pemancing != null:
+			_mulai_dipancing(pemancing)
+			return
 	var best: Node2D = null
 	var best_dist: float = INF
 	for p: Node in get_tree().get_nodes_in_group("Player"):
@@ -322,6 +363,9 @@ func _update_perception(step: float) -> void:
 		_set_state(State.CHASE)
 		_repath_timer = 0.0
 		_suspicion = 1.0
+		_id_dikejar = int(best.peer_id)
+		print("[Satpam] mulai mengejar P%d" % int(best.player_index))
+		_kabari_level("satpam_mulai_mengejar", [int(best.peer_id)])
 	if state == State.CHASE:
 		if not seen and not heard:
 			_lose_timer += step
@@ -334,6 +378,92 @@ func _update_perception(step: float) -> void:
 		else:
 			_lose_timer = 0.0
 			_target = best
+
+
+# ------------------------------------------------------- senter memancing ---
+func _level() -> Node:
+	return get_tree().get_first_node_in_group("LevelManager")
+
+
+func _kabari_level(metode: String, args: Array) -> void:
+	var level: Node = _level()
+	if level != null and level.has_method(metode):
+		level.callv(metode, args)
+
+
+func _senter_nyala(p: Node) -> bool:
+	var level: Node = _level()
+	return level != null and level.has_method("is_senter_nyala") and level.is_senter_nyala(int(p.peer_id))
+
+
+## Pemain selain yang sedang dikejar (kecuali_id) yang senternya menyala.
+## Tidak ada batas jarak: teman bisa menyelamatkan dari mana saja.
+func _cari_pemancing(kecuali_id: int) -> Node2D:
+	for p: Node in get_tree().get_nodes_in_group("Player"):
+		if not (p is Node2D) or int(p.peer_id) == kecuali_id:
+			continue
+		if p.is_downed or p.is_hidden or _aman(p):
+			continue
+		if _senter_nyala(p):
+			return p as Node2D
+	return null
+
+
+func _mulai_dipancing(p: Node2D) -> void:
+	var lama: int = _id_dikejar
+	print("[Satpam] terpancing senter P%d, berhenti mengejar pemain lain" % int(p.player_index))
+	_set_state(State.CHASE)  # dari SEARCH juga langsung mengejar pemancing
+	_target = p
+	_dipancing = true
+	_suspicion = 1.0
+	_lose_timer = 0.0
+	_last_known = p.global_position
+	_repath_timer = 0.0
+	_jeda_langsung = 0.0
+	_path = PackedVector2Array()
+	_path_index = 0
+	_kabari_level("satpam_dipancing", [lama, int(p.peer_id)])
+
+
+## Dipanggil tiap cek persepsi selama dipancing: tetap mengejar pemancing
+## selama senternya menyala, selain itu bingung.
+func _tick_dipancing() -> void:
+	# Cek dulu: pemain bisa saja sudah terhapus (keluar dari game).
+	if _target == null or not is_instance_valid(_target):
+		_mulai_bingung(-1)
+		return
+	var pid: int = int(_target.peer_id)
+	if _target.is_downed or _target.is_hidden or not _senter_nyala(_target):
+		_mulai_bingung(pid)
+		return
+	if _aman(_target):
+		# Pemancing sudah berdua dengan temannya: aturan berdua berlaku,
+		# Satpam berbalik menjauh.
+		var pos: Vector2 = _target.global_position
+		_dipancing = false
+		_target = null
+		_suspicion = 0.0
+		_lose_timer = 0.0
+		_menjauh_dari(pos)
+		return
+	_last_known = _target.global_position
+	_lose_timer = 0.0
+	_suspicion = 1.0
+
+
+## pid = pemain yang senternya mati (-1 kalau pemainnya sudah tidak ada).
+func _mulai_bingung(pid: int) -> void:
+	print("[Satpam] senter pemancing mati, bingung %.0f detik" % JEDA_BINGUNG)
+	_dipancing = false
+	_id_dikejar = -1
+	_target = null
+	_suspicion = 0.0
+	_lose_timer = 0.0
+	_bingung_timer = JEDA_BINGUNG
+	_set_state(State.BINGUNG)
+	_request_path(_last_known)
+	_sync_now()
+	_kabari_level("satpam_kehilangan_jejak", [pid, JEDA_BINGUNG])
 
 
 func _menjauh_dari(pos: Vector2) -> void:
@@ -384,7 +514,7 @@ func _has_line_of_sight(target: Node2D) -> bool:
 
 
 func _check_catch() -> void:
-	if state == State.BLIND or state == State.VANISH or state == State.STUNNED:
+	if state == State.BLIND or state == State.VANISH or state == State.STUNNED or state == State.BINGUNG:
 		return
 	var level: Node = get_tree().get_first_node_in_group("LevelManager")
 	if level == null:
@@ -396,6 +526,8 @@ func _check_catch() -> void:
 			continue
 		if _aman(p):
 			continue  # berdua = tidak bisa ditangkap
+		if _dipancing and p != _target:
+			continue  # dipancing senter: hanya pemancing yang bisa ditangkap
 		if global_position.distance_to(p.global_position) <= CATCH_RANGE:
 			_stun_timer = 2.0
 			_set_state(State.STUNNED)

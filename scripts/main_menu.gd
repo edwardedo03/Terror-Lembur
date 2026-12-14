@@ -8,6 +8,7 @@ extends Control
 ##        mencatat progres Level 1 dan Level 2 (tetap tersimpan walau game
 ##        ditutup, lihat GameProgress).
 ## Bawah: KONTROL membuka panel semua tombol Level 1 dan Level 2.
+##        KELUAR menutup game (kembali ke desktop).
 ##        MODE EDITOR (Solo tes dan Reset progres) hanya muncul kalau game
 ##        dijalankan dari editor Godot; di hasil export tidak ada.
 ##
@@ -32,6 +33,7 @@ var _panel_kontrol: GayaMenu.PanelKontrol = null
 var _tombol_buat: GayaMenu.TombolMenu = null
 var _tombol_gabung: GayaMenu.TombolMenu = null
 var _tombol_kontrol: GayaMenu.TombolBawah = null
+var _tombol_keluar: GayaMenu.TombolBawah = null
 var _joining: bool = false
 var _join_timer: float = -1.0
 var _ip_join: String = ""
@@ -123,6 +125,12 @@ func _bangun_ui() -> void:
 	_tombol_kontrol.position = Vector2(96, 654)
 	_tombol_kontrol.pressed.connect(_buka_kontrol)
 	add_child(_tombol_kontrol)
+	# KELUAR: tutup game, kembali ke desktop.
+	_tombol_keluar = GayaMenu.tombol_bawah("KELUAR", "pintu")
+	_tombol_keluar.name = "TombolKeluar"
+	_tombol_keluar.position = Vector2(96.0 + _tombol_kontrol.size.x + 40.0, 654)
+	_tombol_keluar.pressed.connect(_on_keluar_pressed)
+	add_child(_tombol_keluar)
 	if OS.has_feature("editor"):
 		_bangun_mode_editor()
 	GayaMenu.pasang_vinyet(self)
@@ -250,7 +258,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _elemen_bawah() -> Array[Control]:
-	var daftar: Array[Control] = [_tombol_buat, _tombol_gabung, _baris_ip, _status, _tombol_kontrol]
+	var daftar: Array[Control] = [_tombol_buat, _tombol_gabung, _baris_ip, _status, _tombol_kontrol, _tombol_keluar]
 	if _baris_editor != null:
 		daftar.append(_baris_editor)
 	return daftar
@@ -373,6 +381,11 @@ func _on_reset_pressed() -> void:
 	GameProgress.reset_progres()
 	_kartu.atur_progres(GameProgress.ringkasan())
 	_tulis_status("Progres Level 1 dan Level 2 di PC ini sudah dihapus.", false)
+
+
+func _on_keluar_pressed() -> void:
+	NetworkManager.disconnect_all()
+	get_tree().quit()
 
 
 func _buka_kontrol() -> void:

@@ -54,6 +54,7 @@ const KOLOM_KONTROL: Array = [
 		[["E"], true, "Selamatkan teman di kurungan"],
 		[["Tab"], false, "Buka atau tutup papan tugas"],
 		[["Esc"], false, "Batalkan tugas"],
+		[["Esc", "P"], false, "Jeda game (menu pause), berlaku di kedua PC"],
 	]],
 	["LEVEL 1  LANTAI KANTOR", [
 		[["M"], false, "Peta kantor, cuma bisa di Gudang"],
@@ -62,6 +63,7 @@ const KOLOM_KONTROL: Array = [
 	]],
 	["LEVEL 2  LOBI GELAP", [
 		[["R"], false, "Senter HP, baterai cepat habis"],
+		[["R"], false, "Pancing Satpam yang mengejar temanmu, ia mengejarmu selama senter menyala"],
 		[["E"], false, "Colok HP di titik cas lalu diam 10 detik"],
 		[["E"], false, "Nyalakan dan pakai komputer security"],
 		[["M"], false, "Denah, saat ngecas di titik cas bertanda"],
@@ -580,7 +582,7 @@ class TombolMenu extends Button:
 ## (segitiga kiri), TUTUP (keycap Esc).
 class TombolBawah extends Button:
 	var judul: String = ""
-	var ikon: String = ""  # "keyboard", "kembali", "esc", atau ""
+	var ikon: String = ""  # "keyboard", "kembali", "esc", "pintu", atau ""
 	var ukuran_judul: int = 24
 	var warna_judul: Color = GayaMenu.INK
 
@@ -599,6 +601,8 @@ class TombolBawah extends Button:
 				return 12.0 + 12.0
 			"esc":
 				return GayaMenu.lebar_keycap("Esc") + 10.0
+			"pintu":
+				return 26.0 + 12.0
 		return 0.0
 
 	func lebar_pas() -> float:
@@ -620,6 +624,11 @@ class TombolBawah extends Button:
 			"esc":
 				var lw: float = GayaMenu.lebar_keycap("Esc")
 				GayaMenu.keycap(self, Rect2(0.0, cy - 13.0, lw, 26.0), "Esc")
+			"pintu":
+				# Pintu terbuka + panah keluar (KELUAR ke desktop).
+				draw_rect(Rect2(1.0, cy - 9.0, 12.0, 18.0), abu, false, 1.5)
+				draw_line(Vector2(7.0, cy), Vector2(24.0, cy), abu, 1.6)
+				draw_colored_polygon(PackedVector2Array([Vector2(19.0, cy - 5.0), Vector2(25.0, cy), Vector2(19.0, cy + 5.0)]), abu)
 		var sorot: bool = not disabled and (has_focus() or is_hovered())
 		var warna: Color = GayaMenu.AMBER if sorot else warna_judul
 		var f: Font = GayaMenu.huruf(GayaMenu.F_DISPLAY, 1, 0.3)

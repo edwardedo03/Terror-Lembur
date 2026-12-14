@@ -35,6 +35,8 @@ const JEDA_PINDAH_CLIENT: float = 0.6
 signal status_host_diterima(level_id: String)
 ## Client: host baru saja memilih level.
 signal level_dipilih_host(level_id: String)
+## Menu pause: jeda dimulai / selesai. oleh = 1 (P1, host) atau 2 (P2, teman).
+signal jeda_berubah(jeda: bool, oleh: int)
 
 ## Level yang sedang dimainkan host ("" = sedang di layar menu).
 var level_aktif: String = ""
@@ -49,11 +51,29 @@ var pesan_menu: String = ""
 ## judul muncul dari gelap, kartu lembur keluar dari mesin absen, baru
 ## tombol-tombolnya. Dibaca sekali lalu dikembalikan ke false oleh main menu.
 var dari_intro: bool = false
+## Menu pause: true selama game dijeda (get_tree().paused di kedua PC).
+var jeda_aktif: bool = false
+## Siapa yang menjeda: 1 = P1 (host), 2 = P2 (teman), 0 = tidak dijeda.
+var jeda_oleh: int = 0
+## Client: host keluar lewat menu pause (bukan koneksi hilang), supaya panel
+## di PC teman bertuliskan HOST KELUAR DARI GAME.
+var host_keluar_sengaja: bool = false
+
+
+func _ready() -> void:
+	# RPC jeda dan hitungan waktu di sini tetap jalan saat game dijeda.
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Koneksi putus saat dijeda: jeda dilepas dulu supaya panel koneksi putus
+	# bisa diklik dan hitung mundur ke main menu berjalan. Terhubung lebih
+	# dulu dari level, jadi jalan sebelum level menampilkan panelnya.
+	NetworkManager.peer_left.connect(func(_id: int) -> void: lepas_jeda())
+	NetworkManager.host_disconnected.connect(lepas_jeda)
 
 
 # ----------------------------------------------------------------- host ---
 ## Host / solo: buka layar Pilih Level.
 func ke_pilih_level() -> void:
+	lepas_jeda()
 	level_aktif = ""
 	get_tree().change_scene_to_file(SCENE_PILIH_LEVEL)
 
@@ -72,6 +92,7 @@ func mulai_level(level_id: String) -> void:
 ## Host (dari panel hasil): kembali ke Pilih Level tanpa memutus koneksi.
 ## Teman dibawa ke layar Menunggu host.
 func kembali_ke_pilih_level() -> void:
+	lepas_jeda()
 	level_aktif = ""
 	if NetworkManager.mode == NetworkManager.Mode.HOST:
 		rpc("_ke_menunggu_rpc", GameProgress.ringkasan())
@@ -100,6 +121,8 @@ func minta_status() -> void:
 ## Putus koneksi lalu kembali ke main menu. pesan (opsional) ditampilkan
 ## sekali di main menu.
 func ke_menu_utama(pesan: String = "") -> void:
+	lepas_jeda()
+	host_keluar_sengaja = false
 	NetworkManager.disconnect_all()
 	level_aktif = ""
 	progres_host = {}
@@ -127,6 +150,8 @@ func nama_level(level_id: String) -> String:
 
 
 func _pindah_ke_level(level_id: String, pakai_cerita: bool) -> void:
+	lepas_jeda()
+	host_keluar_sengaja = false
 	if level_id == "level_1" and pakai_cerita:
 		get_tree().change_scene_to_file(SCENE_CERITA)
 	else:
@@ -138,7 +163,60 @@ func _di_layar_menunggu() -> bool:
 	return scene != null and scene.scene_file_path == SCENE_MENUNGGU_HOST
 
 
+# ----------------------------------------------------------- menu pause ---
+## P1 = host (dan solo), P2 = teman.
+func nomor_pemain_lokal() -> int:
+	return 2 if NetworkManager.mode == NetworkManager.Mode.CLIENT else 1
+
+
+## Menu pause: jeda (true) atau lanjutkan (false) di kedua PC. Siapa saja
+## boleh menjeda dan siapa saja boleh melanjutkan.
+func minta_jeda(jeda: bool) -> void:
+	var oleh: int = nomor_pemain_lokal()
+	if NetworkManager.is_networked():
+		rpc("_jeda_rpc", jeda, oleh)
+	_terapkan_jeda(jeda, oleh)
+
+
+## Lepas jeda di PC ini saja (tanpa RPC). Dipanggil sebelum pindah scene,
+## saat koneksi putus, dan saat level ditutup.
+func lepas_jeda() -> void:
+	if not jeda_aktif and not get_tree().paused:
+		return
+	_terapkan_jeda(false, 0)
+
+
+## Menu pause: MENU UTAMA. Host memberi tahu teman dulu (di PC teman muncul
+## HOST KELUAR DARI GAME), menunggu sebentar supaya pesannya terkirim, baru
+## memutus koneksi. Teman yang keluar: host melihat panel TEMAN TERPUTUS.
+func keluar_dari_jeda() -> void:
+	if NetworkManager.mode == NetworkManager.Mode.HOST and NetworkManager.is_networked():
+		rpc("_host_keluar_rpc")
+		await get_tree().create_timer(0.2).timeout
+	ke_menu_utama()
+
+
+func _terapkan_jeda(jeda: bool, oleh: int) -> void:
+	# Jeda hanya berlaku di dalam level (bukan di menu atau layar tunggu).
+	if jeda and get_tree().get_first_node_in_group("LevelManager") == null:
+		return
+	jeda_aktif = jeda
+	jeda_oleh = oleh if jeda else 0
+	get_tree().paused = jeda
+	jeda_berubah.emit(jeda, jeda_oleh)
+
+
 # ------------------------------------------------------------------ RPC ---
+@rpc("any_peer", "call_remote", "reliable")
+func _jeda_rpc(jeda: bool, oleh: int) -> void:
+	_terapkan_jeda(jeda, oleh)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _host_keluar_rpc() -> void:
+	host_keluar_sengaja = true
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _minta_status_rpc() -> void:
 	if NetworkManager.mode != NetworkManager.Mode.HOST:

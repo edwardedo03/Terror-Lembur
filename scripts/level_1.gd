@@ -172,6 +172,21 @@ func is_level_running() -> bool:
 	return _level_active and not _level_ended and not _paused_for_disconnect
 
 
+## Menu pause (scripts/menu_jeda.gd) boleh dibuka? Tidak saat level belum
+## mulai, sudah selesai, atau dijeda karena koneksi putus; tidak juga saat
+## tugas atau peta terbuka (Esc di sana untuk membatalkan atau menutup).
+func bisa_dijeda() -> bool:
+	if not is_level_running():
+		return false
+	if NetworkManager.mode == NetworkManager.Mode.CLIENT and not _sync_received:
+		return false
+	if minigame_layer != null and minigame_layer.is_open():
+		return false
+	if hud != null and hud.has_method("is_map_open") and hud.is_map_open():
+		return false
+	return true
+
+
 func _collect_level_nodes() -> void:
 	if tasks_container != null:
 		for st: Node in tasks_container.get_children():
@@ -359,8 +374,9 @@ func _on_peer_left(_peer_id: int) -> void:
 func _on_host_disconnected() -> void:
 	_hide_join_wait_overlay()
 	_disconnect_timer = 4.0
-	if _level_ended:
-		# Host menekan MENU UTAMA di panel hasil: teman ikut kembali.
+	if _level_ended or AlurLevel.host_keluar_sengaja:
+		# Host menekan MENU UTAMA di panel hasil atau di menu pause: teman
+		# ikut kembali.
 		_pesan_menu = "Host keluar dari game."
 		if hud != null:
 			hud.show_putus("host_keluar", _disconnect_timer)

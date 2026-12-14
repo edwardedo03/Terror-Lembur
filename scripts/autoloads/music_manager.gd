@@ -22,9 +22,13 @@ const LEVEL2_STREAM: AudioStream = preload("res://assets/backsound/level_2/Insis
 
 ## Volume musik. Ubah kalau terlalu pelan / keras (0 = paling keras).
 const MUSIC_VOLUME_DB: float = -12.0
-## Volume musik Level 2, sengaja lebih pelan: di lobi gelap musik cuma latar
-## tipis, supaya suasana tetap sunyi dan bunyi efek game tetap terdengar.
-const LEVEL2_VOLUME_DB: float = -17.0
+## Volume musik Level 2. Rev4: dinaikkan dari -17 dB. Lagu Insistent banyak
+## bagian pelannya (5 detik pertama hampir hening, lalu sekitar -28 dB), jadi
+## di -17 dB nyaris tidak terdengar di bawah bunyi efek Level 2.
+const LEVEL2_VOLUME_DB: float = -10.0
+## Lagu Level 2 diputar mulai detik ke-5 (5 detik pertama hampir hening),
+## termasuk saat diulang (loop).
+const LEVEL2_MULAI_DETIK: float = 5.0
 ## Lamanya crossfade (detik). Dipakai untuk loop maupun pindah lagu.
 const FADE_TIME: float = 2.5
 const SILENT_DB: float = -80.0
@@ -39,6 +43,9 @@ var _fade_tween: Tween = null
 
 
 func _ready() -> void:
+	# Musik tetap jalan saat game dijeda (menu pause memakai
+	# get_tree().paused, yang menghentikan node lain).
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_player_a = AudioStreamPlayer.new()
 	_player_a.name = "MusicA"
 	_player_a.volume_db = SILENT_DB
@@ -76,7 +83,7 @@ func play_level() -> void:
 	_play_track(LEVEL_STREAM)
 
 
-## Putar backsound Level 2 (Insistent), lebih pelan dari Level 1.
+## Putar backsound Level 2 (Insistent), mulai detik ke-5.
 func play_level2() -> void:
 	_play_track(LEVEL2_STREAM)
 
@@ -95,22 +102,34 @@ func stop_music() -> void:
 
 
 func _play_track(stream: AudioStream) -> void:
+	if stream == null:
+		push_warning("[Musik] file lagu tidak bisa dimuat (cek tab Import).")
+		return
 	# Lagu yang sama sudah jalan: jangan mulai dari awal lagi.
 	if stream == _current and _active.playing:
 		return
+	# Untuk cek di panel Output: lagu apa yang diputar dan berapa volumenya.
+	print("[Musik] putar %s, volume %.0f dB" % [stream.resource_path.get_file(), _volume_lagu(stream)])
 	_settle_crossfade()
 	if not _active.playing and not _idle.playing:
 		# Belum ada lagu: putar langsung dengan fade-in.
 		_current = stream
 		_active.stream = stream
 		_active.volume_db = SILENT_DB
-		_active.play()
+		_active.play(_posisi_awal(stream))
 		_fade_to(_active, _volume_lagu(stream))
 		return
 	_crossfade_to(stream)
 
 
-## Volume tujuan tiap lagu (Level 2 lebih pelan).
+## Detik awal pemutaran (Level 2 melewati bagian hening di awal lagu).
+func _posisi_awal(stream: AudioStream) -> float:
+	if stream == LEVEL2_STREAM:
+		return LEVEL2_MULAI_DETIK
+	return 0.0
+
+
+## Volume tujuan tiap lagu.
 func _volume_lagu(stream: AudioStream) -> float:
 	if stream == LEVEL2_STREAM:
 		return LEVEL2_VOLUME_DB
@@ -124,7 +143,7 @@ func _crossfade_to(stream: AudioStream) -> void:
 	_current = stream
 	_idle.stream = stream
 	_idle.volume_db = SILENT_DB
-	_idle.play()
+	_idle.play(_posisi_awal(stream))
 	_fade_tween = create_tween().set_parallel(true)
 	_fade_tween.tween_property(_active, "volume_db", SILENT_DB, FADE_TIME)
 	_fade_tween.tween_property(_idle, "volume_db", _volume_lagu(stream), FADE_TIME)

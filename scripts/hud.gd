@@ -24,6 +24,7 @@ var _pesan_ketik: float = 0.0  # jumlah huruf yang sudah "diketik" (pecahan)
 var _flash_rect: ColorRect = null
 var _hasil: PanelHasil = null  # panel hasil akhir (scripts/panel_hasil.gd)
 var _putus: PanelPutus = null  # panel koneksi putus (scripts/panel_putus.gd)
+var _jeda: MenuJeda = null  # menu pause Esc / P (scripts/menu_jeda.gd)
 var _message_timer: float = 0.0
 var _flash_alpha: float = 0.0
 var _task_total: int = 0
@@ -98,6 +99,10 @@ func _ready() -> void:
 	_build_prompt_and_message()
 	_build_result_panel()
 	_build_disconnect_panel()
+	_jeda = MenuJeda.new()
+	_jeda.name = "MenuJeda"
+	_jeda.level_id = "level_1"
+	add_child(_jeda)
 	_flash_rect = ColorRect.new()
 	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash_rect.color = Color(0, 0, 0, 0)

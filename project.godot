@@ -16,7 +16,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 config/name="Terror Lembur"
 config/description="Co-op horror top-down 2 pemain: selesaikan tugas lembur di kantor gelap, hindari sosok yang mengejar, dan kabur berdua."
-run/main_scene="res://scenes/main_menu.tscn"
+run/main_scene="res://scenes/menu/intro.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"
 
@@ -24,6 +24,7 @@ config/icon="res://icon.svg"
 
 NetworkManager="*res://scripts/autoloads/network_manager.gd"
 GameProgress="*res://scripts/autoloads/game_progress.gd"
+AlurLevel="*res://scripts/autoloads/alur_level.gd"
 MusicManager="*res://scripts/autoloads/music_manager.gd"
 SfxManager="*res://scripts/autoloads/sfx_manager.gd"
 
@@ -31,7 +32,6 @@ SfxManager="*res://scripts/autoloads/sfx_manager.gd"
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
-window/size/mode=3
 window/size/resizable=false
 window/stretch/mode="canvas_items"
 
